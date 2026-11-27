@@ -97,8 +97,48 @@ public final class SimulationSelfTest {
         ok(a.getStatistics().getTotalCompleted()==b.getStatistics().getTotalCompleted(),"completed deterministic");
         ok(trace(cfg).equals(trace(cfg)),"events deterministic");
     }
+    private static void testAutomaticMode() {
+        var cfg = new Simulation.Config(2,1,2,4,2,3,12,17);
+        Simulation manual = run(cfg);
+        Simulation automatic = AutomaticMode.runToEnd(new Simulation(cfg));
+        var a = automatic.getStatistics();
+        var b = manual.getStatistics();
+        ok(automatic.isFinished(), "automatic run finished");
+        ok(a.getTotalGenerated()==12 && a.getTotalCompleted()==3 && a.getTotalDropped()==9,
+                "known demo totals");
+        ok(automatic.getStepNumber()==manual.getStepNumber(), "same steps as manual run");
+        ok(automatic.getTime()==manual.getTime(), "same model time as manual run");
+        for (int i=0;i<cfg.sources();i++) {
+            ok(a.getGeneratedCount(i)==b.getGeneratedCount(i), "same per-source generation");
+            ok(a.getDroppedCount(i)==b.getDroppedCount(i), "same per-source losses");
+            ok(a.avgWait(i)==b.avgWait(i) && a.avgService(i)==b.avgService(i), "same averages");
+            ok(Math.abs(a.avgSystem(i)-a.avgWait(i)-a.avgService(i))<1e-9, "time balance");
+            ok(a.waitVariance(i)>=0 && a.serviceVariance(i)>=0, "nonnegative variances");
+        }
+        ok(Math.abs(automatic.getManager().get(1).utilization(automatic.getTime())-0.962635)<1e-6,
+                "known device utilization");
+        Simulation partial = new Simulation(cfg);
+        for (int i=0;i<13;i++) ok(partial.step(), "partial manual step");
+        AutomaticMode.runToEnd(partial);
+        ok(partial.getStepNumber()==automatic.getStepNumber() && partial.getTime()==automatic.getTime(),
+                "continuing partially completed model is identical");
+        ok(partial.getStatistics().getTotalDropped()==a.getTotalDropped(), "same losses after continuation");
+        ok(AutomaticMode.requiredRequests(0.1)==2430, "methodical sample-size formula");
+        ok(Double.isInfinite(AutomaticMode.requiredRequests(0)), "zero-loss formula undefined");
+        var result=AutomaticMode.estimate(cfg);
+        ok(result.converged(), "demo converges");
+        ok(result.trials().get(0).requests()==100, "pilot size");
+        var last=result.trials().get(result.trials().size()-1);
+        ok(last.requests()>=last.required() && last.relativeChange()<0.1, "accuracy criteria satisfied");
+        ok(result.simulation().getStatistics().getTotalGenerated()==last.requests(), "final run matches trial");
+        var zero = AutomaticMode.estimate(new Simulation.Config(1,2,3,0.01,0.01,0.01,12,17), 200, 5);
+        ok(!zero.converged(), "no false accuracy with zero losses");
+        ok(zero.trials().size()==2 && zero.trials().get(1).requests()==200, "bounded zero-loss loop");
+        ok(zero.simulation().getStatistics().getTotalDropped()==0, "zero-loss run");
+        ok(!AutomaticMode.estimate(cfg,100,1).converged(), "one pilot cannot prove convergence");
+    }
     public static void main(String[] args) {
-        testRingBuffer(); testNoLossLowLoad(); testDisplacementAndIntermediateSteps(); testDeterminism();
-        System.out.println("PASS: "+checks+" checks (ring buffer, overflow, steps, termination, determinism)");
+        testRingBuffer(); testNoLossLowLoad(); testDisplacementAndIntermediateSteps(); testDeterminism(); testAutomaticMode();
+        System.out.println("PASS: "+checks+" checks (ring buffer, overflow, steps, termination, determinism, automatic mode, accuracy)");
     }
 }
